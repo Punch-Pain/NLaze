@@ -340,6 +340,8 @@ def main():
                     help="directory holding train/val/test.jsonl")
     ap.add_argument("--out-dir", default=str(OUT_DIR),
                     help="checkpoint/output directory")
+    ap.add_argument("--keep-epochs", action="store_true",
+                    help="also save checkpoint_epN for every epoch (disk-heavy)")
     args = ap.parse_args()
 
     DATA_DIR = Path(args.data_dir)
@@ -578,7 +580,8 @@ def main():
         save_checkpoint(model, tok, OUT_DIR / "checkpoint_latest", meta)
         # per-epoch retention for the warm-start scan: keep every epoch so a
         # downstream eval can pick a malleable ~90%-competence checkpoint
-        save_checkpoint(model, tok, OUT_DIR / f"checkpoint_ep{epoch + 1}", meta)
+        if args.keep_epochs:
+            save_checkpoint(model, tok, OUT_DIR / f"checkpoint_ep{epoch + 1}", meta)
 
         # OOD selection on the SELECTION half of the calibration pool: choose
         # the shipped epoch by competence+calibration on DISTRIBUTION-SHIFTED
