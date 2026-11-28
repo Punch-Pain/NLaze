@@ -527,6 +527,16 @@ def main():
     t0 = time.time()
     global_step = resume_step
     sel_history, best_score, best_epoch = [], -1e9, None
+    if resumed:
+        bmeta_p = OUT_DIR / "checkpoint_best" / "checkpoint_meta.json"
+        if bmeta_p.exists():
+            bm = json.loads(bmeta_p.read_text())
+            sm = bm.get("selection_metrics") or {}
+            if sm:
+                best_score = float(sm["accuracy"]) - float(sm["ece"])
+                best_epoch = int(bm["epoch"])
+                print(f"RESUME best so far: epoch {best_epoch} "
+                      f"score {best_score:.3f}")
 
     for epoch in range(start_epoch, args.epochs):
         random.seed(42 + epoch)
