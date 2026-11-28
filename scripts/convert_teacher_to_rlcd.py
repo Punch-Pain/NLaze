@@ -33,10 +33,21 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s.strip())
 
 
-def convert_row(r: dict, probs: list[float]) -> dict:
+def convert_row(r: dict, probs: list[float], meta_extra: dict | None = None) -> dict:
     opts = r["options"]
     keys = [f"option_{i}" for i in range(len(opts))]
     am = max(range(len(probs)), key=lambda i: probs[i])
+    meta = {
+        "type": r.get("slice", "unknown"),
+        "kind": r.get("slice", "unknown"),
+        "correct": r["gold"],
+        "weakness": False,
+        "subtype": "",
+    }
+    if meta_extra:
+        meta["weakness"] = bool(meta_extra.get("weakness", False))
+        meta["subtype"] = meta_extra.get("subtype") or ""
+        meta["kind"] = meta_extra.get("kind") or meta["kind"]
     return {
         "state": {"text": r["input"]},
         "questions": {"correction": {
@@ -48,12 +59,7 @@ def convert_row(r: dict, probs: list[float]) -> dict:
             "choice": keys[am],
             "probabilities": dict(zip(keys, probs)),
         }},
-        "meta": {
-            "type": r.get("slice", "unknown"),
-            "kind": r.get("slice", "unknown"),
-            "correct": r["gold"],
-            "weakness": False,
-        },
+        "meta": meta,
     }
 
 
@@ -61,10 +67,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--shards", default="data/teacher_out")
     ap.add_argument("--src", default="data/combined")
+    ap.add_argument("--meta-src", default="data/combined/train.jsonl",
+                    help="source rows for weakness/subtype/kind metadata ('' to skip)")
     ap.add_argument("--out", default="data/distill")
     ap.add_argument("--gate", choices=["all", "agree", "stable", "agree_stable"],
                     default="agree_stable")
     ap.add_argument("--danger-mode", choices=["hard", "teacher", "drop"], default="hard")
+    ap.add_argument("--fallback", choices=["hard", "drop"], default="hard",
+                    help="rows that fail the gate: keep with a hard gold target, or drop")
     ap.add_argument("--min-prob", type=float, default=0.0)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--dry-run", action="store_true")
@@ -76,6 +86,14 @@ def main() -> int:
                     if line.strip())
     if ns.limit > 0:
         rows = rows[: ns.limit]
+
+    meta_map: dict[str, dict] = {}
+    if ns.meta_src and Path(ns.meta_src).exists():
+        for line in Path(ns.meta_src).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                ex = json.loads(line)
+                meta_map[_norm(ex["state"]["text"])] = ex.get("meta", {})
+        print(f"meta join: {len(meta_map)} source rows")
 
     kept: list[dict] = []
     stats: Counter = Counter()
@@ -102,27 +120,26 @@ def main() -> int:
                 probs = list(r["teacher_probs"])
             else:
                 probs = [1.0 if o == gold else 0.0 for o in opts]
-            kept.append(convert_row(r, probs))
+            kept.append(convert_row(r, probs, meta_map.get(key)))
             stats["kept/danger"] += 1
             continue
 
         agrees = opts[r["teacher_argmax"]] == gold
         stable = bool(r.get("stable"))
-        if ns.gate == "agree" and not agrees:
-            stats["skip/gate"] += 1
-            continue
-        if ns.gate == "stable" and not stable:
-            stats["skip/gate"] += 1
-            continue
-        if ns.gate == "agree_stable" and not (agrees and stable):
-            stats["skip/gate"] += 1
-            continue
+        gate_ok = (ns.gate == "all"
+                   or (ns.gate == "agree" and agrees)
+                   or (ns.gate == "stable" and stable)
+                   or (ns.gate == "agree_stable" and agrees and stable))
         probs = list(r["teacher_probs"])
-        if max(probs) < ns.min_prob:
-            stats["skip/min_prob"] += 1
+        if gate_ok and max(probs) >= ns.min_prob:
+            stats["kept/soft"] += 1
+        elif ns.fallback == "hard":
+            probs = [1.0 if o == gold else 0.0 for o in opts]
+            stats["kept/hard_fallback"] += 1
+        else:
+            stats["skip/gate"] += 1
             continue
-        kept.append(convert_row(r, probs))
-        stats["kept/non_danger"] += 1
+        kept.append(convert_row(r, probs, meta_map.get(key)))
 
     out = Path(ns.out)
     print(f"shard rows: {len(rows)}  kept: {len(kept)}  gate={ns.gate}  "
