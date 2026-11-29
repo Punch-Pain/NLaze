@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nlaze"
+version = "0.6.0"
+description = "NLaze — intent-aware shell command correction harness"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+model = ["laya"]
+
+[project.scripts]
+nlaze = "nlaze.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["nlaze*"]
+
+[tool.setuptools.package-data]
+nlaze = ["fish/*.fish"]

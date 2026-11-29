@@ -38,8 +38,18 @@ class Store:
 
     def tick(self) -> int:
         """Every executed command (passthrough included) bumps the user counter."""
+        return self.advance(1)
+
+    def advance(self, n: int) -> int:
+        """Advance the command counter by n ticks.
+
+        HARDENING: the fish hook batches successful commands locally and sends
+        the accumulated tick count with the next failed-command request, so the
+        daemon no longer needs a per-command Python process just to tick (§5.1).
+        """
+        n = max(1, int(n))
         row = self.db.execute("SELECT v FROM meta WHERE k='tick'").fetchone()
-        t = (row[0] if row else 0) + 1
+        t = (row[0] if row else 0) + n
         self.db.execute("INSERT INTO meta(k,v) VALUES('tick',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (t,))
         self.db.commit()
         return t

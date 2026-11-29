@@ -35,6 +35,40 @@ plugin port ps pull push rename restart rm rmi run save search secret service st
 start stats stop swarm system tag top unpause update version volume wait compose
 """.split())
 
+# HARDENING (audit §9.2): second-argument validity. The front door previously
+# checked only argv[1], so `docker system prun` and `git remote addd` were
+# "valid as typed" and never reached the corrector — including the dangerous
+# `docker system prune` family. These namespaces are small and stable.
+FAMILY_SUBSUBS: dict[str, dict[str, frozenset[str]]] = {
+    "git": {
+        "remote": frozenset("add remove rename set-url set-head get-url prune "
+                            "update show set-branches".split()),
+        "stash": frozenset("push pop apply list show drop clear create branch store".split()),
+        "submodule": frozenset("add init update deinit status foreach sync "
+                               "absorbgitdirs set-branch set-url".split()),
+        "worktree": frozenset("add list remove move prune lock unlock repair".split()),
+    },
+    "docker": {
+        "system": frozenset("df events info prune dial-stdio".split()),
+        "container": frozenset("prune ls inspect".split()),
+        "image": frozenset("prune ls inspect".split()),
+        "volume": frozenset("prune ls inspect create rm".split()),
+        "network": frozenset("prune ls inspect create rm connect disconnect".split()),
+    },
+    "podman": {
+        "system": frozenset("df events info prune dial-stdio".split()),
+        "container": frozenset("prune ls inspect".split()),
+        "image": frozenset("prune ls inspect".split()),
+        "volume": frozenset("prune ls inspect create rm".split()),
+        "network": frozenset("prune ls inspect create rm connect disconnect".split()),
+    },
+}
+
+PIP_SUBCOMMANDS = frozenset("""
+install uninstall list show freeze check download wheel cache config debug hash
+inspect search completion help
+""".split())
+
 # sudo flags that consume the following token as their argument.
 _SUDO_FLAGS_WITH_ARG = frozenset({"-u", "-g", "-h", "-p", "-C", "-U", "-r", "-R", "-t", "-T"})
 
@@ -132,6 +166,10 @@ def valid_as_typed(cmd_line: str) -> tuple[bool, str]:
     if head == "cd":
         if arg is None or arg == "-":
             return True, "cd with no target / cd -"
+        # `cd ~` is always valid in a shell even when $HOME is unset or the
+        # directory has not been materialised (audit §2 environment artifact).
+        if arg in ("~", "~/"):
+            return True, "cd to home"
         target = os.path.expanduser(os.path.expandvars(arg))
         if os.path.isdir(target):
             return True, "cd target exists"
@@ -140,16 +178,31 @@ def valid_as_typed(cmd_line: str) -> tuple[bool, str]:
     if head == "git":
         if arg is None or arg.startswith("-"):
             return True, "git with no/option-only invocation"
-        if arg in GIT_SUBCOMMANDS:
-            return True, "git subcommand is real"
-        return False, f"git subcommand {arg!r} is unknown"
+        if arg not in GIT_SUBCOMMANDS:
+            return False, f"git subcommand {arg!r} is unknown"
+        subs = FAMILY_SUBSUBS["git"].get(arg)
+        if subs:
+            sub = parts[2] if len(parts) > 2 else None
+            if sub and not sub.startswith("-") and sub not in subs:
+                return False, f"git {arg} subcommand {sub!r} is unknown"
+        return True, "git subcommand is real"
 
     if head in {"docker", "podman"}:
         if arg is None or arg.startswith("-"):
             return True, f"{head} with no/option-only invocation"
-        if arg in CONTAINER_SUBCOMMANDS:
-            return True, f"{head} subcommand is real"
-        return False, f"{head} subcommand {arg!r} is unknown"
+        if arg not in CONTAINER_SUBCOMMANDS:
+            return False, f"{head} subcommand {arg!r} is unknown"
+        subs = FAMILY_SUBSUBS.get(head, {}).get(arg)
+        if subs:
+            sub = parts[2] if len(parts) > 2 else None
+            if sub and not sub.startswith("-") and sub not in subs:
+                return False, f"{head} {arg} subcommand {sub!r} is unknown"
+        return True, f"{head} subcommand is real"
+
+    if head in {"pip", "pip3"} and arg and not arg.startswith("-"):
+        if arg not in PIP_SUBCOMMANDS:
+            return False, f"pip subcommand {arg!r} is unknown"
+        return True, "pip subcommand is real"
 
     return True, "head resolves; no family-specific check"
 

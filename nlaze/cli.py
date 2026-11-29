@@ -23,6 +23,7 @@ import sys
 from nlaze.daemon import (
     DaemonServer,
     HarnessEngine,
+    default_model_path,
     default_socket_path,
     default_usage_path,
     query_daemon_or_local,
@@ -58,6 +59,76 @@ def _make_local_engine() -> HarnessEngine:
     )
 
 
+def _config_dir() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return Path(xdg)
+
+
+def _init_cmd() -> int:
+    """HARDENING (audit §8.1): install the fish hook and a supervised daemon unit."""
+    import shutil
+
+    hook_src = Path(__file__).resolve().parent / "fish" / "nlaze.fish"
+    hook_dir = _config_dir() / "fish" / "conf.d"
+    hook_dir.mkdir(parents=True, exist_ok=True)
+    hook_dst = hook_dir / "nlaze.fish"
+    hook_dst.write_text(hook_src.read_text(encoding="utf-8"), encoding="utf-8")
+    print(f"fish hook -> {hook_dst}")
+
+    unit_dir = _config_dir() / "systemd" / "user"
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    svc = unit_dir / "nlaze.service"
+    exe = shutil.which("nlaze") or f"{sys.executable} -m nlaze.cli"
+    env = ""
+    if os.environ.get("NLAZE_MODEL"):
+        env = f"Environment=NLAZE_MODEL={os.environ['NLAZE_MODEL']}\n"
+    svc.write_text(
+        "[Unit]\nDescription=NLaze correction daemon\n\n"
+        "[Service]\nType=simple\n"
+        f"{env}ExecStart={exe} daemon\n"
+        "Restart=on-failure\nRestartSec=2\n\n"
+        "[Install]\nWantedBy=default.target\n",
+        encoding="utf-8",
+    )
+    print(f"user unit -> {svc}")
+    print("enable    : systemctl --user daemon-reload && "
+          "systemctl --user enable --now nlaze.service")
+    model = default_model_path()
+    if model:
+        print(f"model     : {model}")
+    else:
+        print("model     : NONE — set NLAZE_MODEL or install a Laya model at "
+              "$XDG_DATA_HOME/nlaze/model")
+    return 0
+
+
+def _doctor_cmd() -> int:
+    """HARDENING (audit §8.8): report the four things that were silently missing."""
+    import shutil
+
+    sock = default_socket_path()
+    if not sock.exists():
+        daemon = "down (no socket)"
+    else:
+        try:
+            r = query_daemon_or_local({"op": "ping"}, sock_path=sock)
+            daemon = "up" if r.get("ok") else "stale socket"
+        except RuntimeError:
+            daemon = "stale socket (remove it and restart the daemon)"
+    model = default_model_path()
+    hook = _config_dir() / "fish" / "conf.d" / "nlaze.fish"
+    disable_file = _config_dir() / "nlaze" / "disabled"
+    print("NLaze doctor")
+    print(f"  nlaze on PATH : {'yes' if shutil.which('nlaze') else 'NO — pip install -e .'}")
+    print(f"  daemon        : {daemon}  ({sock})")
+    print(f"  model         : {model or 'NONE (deterministic ranking only)'}")
+    print(f"  policy        : {'ok' if default_policy_path().exists() else 'not created yet'}")
+    print(f"  usage         : {'ok' if default_usage_path().exists() else 'not created yet'}")
+    print(f"  fish hook     : {'installed' if hook.exists() else 'NOT installed — nlaze init'}")
+    print(f"  kill switch   : {'ACTIVE (disabled)' if disable_file.exists() else 'off'}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="nlaze")
     ap.add_argument("--json", action="store_true")
@@ -73,6 +144,8 @@ def main() -> int:
     hp = sub.add_parser("hook-postexec", help="fish_postexec hook entrypoint")
     hp.add_argument("--status", type=int, required=True)
     hp.add_argument("--cwd", default=None)
+    hp.add_argument("--ticks", type=int, default=1,
+                    help="commands since the last request (batched by the hook)")
     hp.add_argument("line")
 
     fb = sub.add_parser("feedback", help="record user accept/reject/certification feedback")
@@ -90,6 +163,8 @@ def main() -> int:
     dm.add_argument("--model", default=None)
 
     sub.add_parser("fish-init", help="print fish shell integration script")
+    sub.add_parser("init", help="install the fish hook and a systemd user unit")
+    sub.add_parser("doctor", help="report daemon / model / policy / hook status")
     sub.add_parser("purge", help="wipe per-user usage.sqlite learning store")
 
     al = sub.add_parser("allowlist", help="audit the allowlist")
@@ -126,7 +201,8 @@ def main() -> int:
 
     if ns.cmd in {"suggest", "hook-postexec"}:
         status = 1 if ns.cmd == "suggest" else ns.status
-        req = {"op": "postexec", "cmd": ns.line, "status": status, "cwd": ns.cwd}
+        req = {"op": "postexec", "cmd": ns.line, "status": status, "cwd": ns.cwd,
+               "ticks": getattr(ns, "ticks", 1)}
         resp = query_daemon_or_local(req, fallback_engine=_make_local_engine())
         if ns.json:
             print(json.dumps(resp))
@@ -157,6 +233,11 @@ def main() -> int:
         print(fish_file.read_text(encoding="utf-8"), end="")
         return 0
 
+    if ns.cmd == "init":
+        return _init_cmd()
+    if ns.cmd == "doctor":
+        return _doctor_cmd()
+
     if ns.cmd == "purge":
         up = default_usage_path()
         if up.exists():
@@ -166,10 +247,15 @@ def main() -> int:
 
     if ns.cmd == "daemon":
         predict_fn = None
-        if ns.model:
+        model_dir = ns.model or default_model_path()
+        if model_dir:
             import laya
-            agent = laya.Agent(str(ns.model))
+            agent = laya.Agent(str(model_dir))
             predict_fn = agent.predict
+            print(f"daemon model: {model_dir}", file=sys.stderr)
+        else:
+            print("daemon: no model configured (set NLAZE_MODEL) — "
+                  "deterministic ranking only", file=sys.stderr)
         eng = HarnessEngine(
             store=Store(default_usage_path()),
             policy=Policy(default_policy_path()),

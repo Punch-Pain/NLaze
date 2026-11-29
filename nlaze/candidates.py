@@ -358,11 +358,16 @@ def retrieve_candidates(
         for corr, n_eff in store.popular_corrections(limit=k):
             _add(ScoredCandidate(corr, min(0.55, 0.35 + n_eff / 100.0), "history_prior"))
 
-    # 4. Corpus priors to guarantee k distinct valid options when needed
-    for idx, filler in enumerate(_CORPUS_FILLERS):
-        if len(pool) >= k and idx > 3:
-            break
-        _add(ScoredCandidate(filler, max(0.05, 0.25 - 0.015 * idx), "prior"))
+    # 4. Corpus priors to guarantee k distinct valid options when needed.
+    # HARDENING (audit §9.1): never pad an EMPTY pool. Every filler is a seeded
+    # allowlist member, so padding an unknown head yields a noise option set that
+    # is AUTO-eligible once enough history accumulates (kubectl log -> git status).
+    had_real = bool(pool)
+    if had_real:
+        for idx, filler in enumerate(_CORPUS_FILLERS):
+            if len(pool) >= k and idx > 3:
+                break
+            _add(ScoredCandidate(filler, max(0.05, 0.25 - 0.015 * idx), "prior"))
 
     ranked = sorted(pool.values(), key=lambda c: (-c.score, c.cmd))
     return ranked[:k]

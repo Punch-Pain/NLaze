@@ -53,7 +53,13 @@ CREATE TABLE IF NOT EXISTS deny (
     token TEXT NOT NULL,
     PRIMARY KEY (head, token)
 );
+CREATE TABLE IF NOT EXISTS meta (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL
+);
 """
+
+SEED_VERSION = "2"  # bump when SEED_HEADS / SEED_FLAGS change
 
 
 def policy_tokens(cmd_line: str) -> tuple[str, list[str], list[str]]:
@@ -89,10 +95,25 @@ class Policy:
         self._seed()
 
     def _seed(self) -> None:
+        """Apply the seeded allowlist ONCE per database.
+
+        HARDENING (audit §9.3): re-seeding on every Policy() made
+        `allowlist remove` silently revert on the next construction, and let a
+        changed SEED_HEADS silently mutate every user's policy. A version key
+        makes the seed authoritative but one-shot; explicit removals persist.
+        """
+        row = self.db.execute(
+            "SELECT v FROM meta WHERE k='seed_version'").fetchone()
+        if row and row[0] == SEED_VERSION:
+            return
         for head in SEED_HEADS:
             self._add_allow(head, "*")
         for head, token in SEED_FLAGS:
             self._add_allow(head, token)
+        self.db.execute(
+            "INSERT INTO meta(k,v) VALUES('seed_version',?) "
+            "ON CONFLICT(k) DO UPDATE SET v=excluded.v", (SEED_VERSION,))
+        self.db.commit()
 
     def _add_allow(self, head: str, token: str) -> None:
         self.db.execute(

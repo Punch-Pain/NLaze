@@ -50,6 +50,23 @@ def default_socket_path() -> Path:
     return Path(run_dir) / "nlaze" / "daemon.sock"
 
 
+def default_model_path() -> Path | None:
+    """Resolve the decision model for the daemon.
+
+    HARDENING (audit §8.4): previously the model was only attached when the
+    caller passed `--model`, which nothing did — the shipped system always ran
+    with `predict_fn=None`. Resolution order: $NLAZE_MODEL, then
+    $XDG_DATA_HOME/nlaze/model. Returns None if no model is installed, so the
+    daemon still works (deterministic ranking only) instead of crashing.
+    """
+    override = os.environ.get("NLAZE_MODEL")
+    if override:
+        return Path(override)
+    xdg = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    p = Path(xdg) / "nlaze" / "model"
+    return p if p.exists() else None
+
+
 class HarnessEngine:
     """Core v6 decision engine around a frozen decision model (or deterministic ranker)."""
 
@@ -67,9 +84,9 @@ class HarnessEngine:
         self.predict_fn = predict_fn
         self.use_zoxide = use_zoxide
 
-    def _observe_and_tick(self, cmd_line: str) -> list[str]:
+    def _observe_and_tick(self, cmd_line: str, ticks: int = 1) -> list[str]:
         """Increment command counter (§5.1) and apply any near-neighbor strikes (§5.2)."""
-        t = self.store.tick()
+        t = self.store.advance(ticks)
         strikes = self.reconditioner.observe(cmd_line.strip(), tick=t)
         if strikes:
             self.reconditioner.apply(strikes, tick=t)
@@ -160,6 +177,7 @@ class HarnessEngine:
         *,
         exit_status: int,
         cwd: str | Path | None = None,
+        ticks: int = 1,
     ) -> dict:
         raw = cmd_line.strip()
         cwd_path = Path(cwd) if cwd is not None else Path.cwd()
@@ -167,7 +185,7 @@ class HarnessEngine:
         if not raw:
             return {"action": "passthrough", "lane": Lane.PASSTHROUGH.value, "reason": "empty"}
 
-        strikes = self._observe_and_tick(raw)
+        strikes = self._observe_and_tick(raw, ticks=ticks)
 
         # Spec §1: activation on command failure only ($status != 0).
         if exit_status == 0:
@@ -343,6 +361,7 @@ class HarnessEngine:
                 req.get("cmd", ""),
                 exit_status=int(req.get("status", 1)),
                 cwd=req.get("cwd"),
+                ticks=int(req.get("ticks", 1)),
             )
         if op == "feedback":
             return self.handle_feedback(
