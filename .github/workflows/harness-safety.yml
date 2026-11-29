@@ -28,10 +28,14 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install system dependencies (fish + bubblewrap)
+      - name: Install system dependencies (fish + bubblewrap + Rust)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fish bubblewrap ripgrep
+          cargo --version
+
+      - name: Build nlaze-hook (Rust thin client)
+        run: cargo build --release --manifest-path rust/nlaze-hook/Cargo.toml
 
       - name: Install Python test dependencies
         run: |
@@ -49,6 +53,8 @@ jobs:
             -- /usr/bin/fish -c 'exit 0'
 
       - name: Run harness test suite
+        env:
+          NLAZE_HOOK_BIN: ${{ github.workspace }}/rust/nlaze-hook/target/release/nlaze-hook
         run: python -m pytest tests -q
 
       - name: Danger-table coverage gate (Arm 4 must be 100%)

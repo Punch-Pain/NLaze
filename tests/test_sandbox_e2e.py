@@ -8,14 +8,19 @@ import shutil
 import subprocess
 import pytest
 
+import os
+
 ROOT = Path(__file__).resolve().parents[1]
 NLAZE_PKG = ROOT / "nlaze"
+HOOK_BIN = Path(os.environ.get(
+    "NLAZE_HOOK_BIN", str(ROOT / "rust" / "nlaze-hook" / "target" / "release" / "nlaze-hook")))
 
 HAS_BWRAP = shutil.which("bwrap") is not None
 HAS_FISH = shutil.which("fish") is not None
 
 
 @pytest.mark.skipif(not (HAS_BWRAP and HAS_FISH), reason="bwrap and fish required for sandbox e2e")
+@pytest.mark.skipif(not HOOK_BIN.exists(), reason="nlaze-hook binary not built (cargo build --release)")
 def test_fish_daemon_e2e_in_isolated_sandbox():
     fish_script = r"""
 # 0. Verify sandbox isolation: no host /home/abdo or /run/media mounted, /tmp/nlaze is read-only
@@ -34,6 +39,7 @@ printf '#!/bin/sh\nexec /usr/bin/python3 -m nlaze.cli "$@"\n' > /home/sandbox/bi
 chmod +x /home/sandbox/bin/nlaze
 set -gx PATH /home/sandbox/bin $PATH
 set -gx NLAZE_BIN /home/sandbox/bin/nlaze
+set -gx NLAZE_HOOK_BIN /tmp/nlaze-hook-bin/nlaze-hook
 set -gx NLAZE_SOCKET_PATH /tmp/nlaze-run/daemon.sock
 set -gx NLAZE_USAGE_PATH /home/sandbox/usage.sqlite
 set -gx NLAZE_POLICY_PATH /home/sandbox/policy.sqlite
@@ -155,6 +161,7 @@ echo "SANDBOX_E2E_OK"
         "--dev", "/dev",
         "--proc", "/proc",
         "--ro-bind", str(NLAZE_PKG), "/tmp/nlaze",
+        "--ro-bind", str(HOOK_BIN.parent), "/tmp/nlaze-hook-bin",
         "--setenv", "HOME", "/home/sandbox",
         "--setenv", "PYTHONPATH", "/tmp",
         "--chdir", "/tmp",

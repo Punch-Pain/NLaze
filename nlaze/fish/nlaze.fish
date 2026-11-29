@@ -37,22 +37,14 @@ function __nlaze_postexec --on-event fish_postexec
     end
 
     set -l nlaze_bin (set -q NLAZE_BIN; and echo "$NLAZE_BIN"; or echo "nlaze")
-    set -l payload ($nlaze_bin --json hook-postexec --status $last_status \
-        --cwd "$PWD" -- "$cmd_line" 2>/dev/null)
-    if test -z "$payload"
+    # Hot path: ONE Rust process, ZERO Python. It parses the daemon reply and
+    # emits the five fields below as five lines. Daemon down / bad reply ->
+    # silent empty output, so we return and the terminal just shows its error.
+    set -l hook_bin (set -q NLAZE_HOOK_BIN; and echo "$NLAZE_HOOK_BIN"; or echo "nlaze-hook")
+    set -l fields ($hook_bin --status $last_status --cwd "$PWD" -- "$cmd_line" 2>/dev/null)
+    if test -z "$fields"
         return
     end
-
-    # ONE json parse (was four python3 forks per command, audit §6).
-    set -l fields (printf '%s' "$payload" | python3 -c '
-import sys, json
-d = json.load(sys.stdin)
-print(d.get("action", "passthrough"))
-print(d.get("correction", ""))
-print(int(round(float(d.get("confidence", 0)) * 100)))
-print(d.get("head", ""))
-print(d.get("flag", ""))
-' 2>/dev/null)
     set -l action $fields[1]
     if test "$action" = "passthrough" -o -z "$action"
         return

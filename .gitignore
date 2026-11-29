@@ -18,6 +18,10 @@ scripts/
 reports/*.json
 reports/*.jsonl
 
+# Rust build artifacts (Cargo.lock is committed for reproducible binaries)
+rust/**/target/
+*.rs.bk
+
 # Environment / caches
 __pycache__/
 *.pyc

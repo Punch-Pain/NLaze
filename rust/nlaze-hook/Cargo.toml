@@ -1,0 +1,15 @@
+[package]
+name = "nlaze-hook"
+version = "0.6.0"
+edition = "2021"
+description = "Thin Unix-socket client for the NLaze shell hook (no Python in the hook path)"
+license = "Apache-2.0"
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
