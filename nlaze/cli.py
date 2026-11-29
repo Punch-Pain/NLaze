@@ -53,9 +53,13 @@ def _hint(line: str) -> str:
 
 
 def _make_local_engine() -> HarnessEngine:
+    # B3 fix: the in-process fallback must pass the same root integrity gate as
+    # the daemon. Without this, a dead daemon + the Python CLI kept serving
+    # corrections from a tampered harness (final-pass finding 4d).
     return HarnessEngine(
         store=Store(default_usage_path()),
         policy=Policy(default_policy_path()),
+        verify_integrity=True,
     )
 
 
@@ -95,14 +99,24 @@ def _init_cmd() -> int:
     env = ""
     if os.environ.get("NLAZE_MODEL"):
         env = f"Environment=NLAZE_MODEL={os.environ['NLAZE_MODEL']}\n"
-    svc.write_text(
-        "[Unit]\nDescription=NLaze correction daemon\n\n"
+    unit = (
+        "[Unit]\nDescription=NLaze correction daemon\n"
+        "StartLimitIntervalSec=60\nStartLimitBurst=3\n\n"
         "[Service]\nType=simple\n"
         f"{env}ExecStart={exe} daemon\n"
-        "Restart=on-failure\nRestartSec=2\n\n"
-        "[Install]\nWantedBy=default.target\n",
-        encoding="utf-8",
+        "Restart=on-failure\nRestartSec=5\n"
+        # exit 3 = permanent integrity failure; never restart-storm on it (B2).
+        "RestartPreventExitStatus=3\n"
+        # Pin the trust anchors so an inherited environment cannot redirect
+        # the gate at a user-controlled "root" (B10).
+        "Environment=NLAZE_HARNESS_ROOT=/usr/lib/nlaze/nlaze\n"
+        "Environment=NLAZE_STATE_DIR=/var/lib/nlaze\n"
+        "Environment=NLAZE_WEIGHTS=/usr/lib/nlaze/models/model.safetensors\n"
+        "Environment=NLAZE_UPSTREAM_PUB=/usr/lib/nlaze/upstream.pub\n"
+        "Environment=NLAZE_RELEASE_SIG=/usr/lib/nlaze/release.sig\n\n"
+        "[Install]\nWantedBy=default.target\n"
     )
+    svc.write_text(unit, encoding="utf-8")
     print(f"user unit -> {svc}")
     print("enable    : systemctl --user daemon-reload && "
           "systemctl --user enable --now nlaze.service")
@@ -153,12 +167,16 @@ def main() -> int:
     sg = sub.add_parser("suggest", help="propose a correction for a failed command (dry-run)")
     sg.add_argument("line")
     sg.add_argument("--cwd", default=None)
+    sg.add_argument("--no-verify", action="store_true",
+                    help="DEV ONLY: skip the root integrity gate")
 
     hp = sub.add_parser("hook-postexec", help="fish_postexec hook entrypoint")
     hp.add_argument("--status", type=int, required=True)
     hp.add_argument("--cwd", default=None)
     hp.add_argument("--ticks", type=int, default=1,
                     help="commands since the last request (batched by the hook)")
+    hp.add_argument("--no-verify", action="store_true",
+                    help="DEV ONLY: skip the root integrity gate")
     hp.add_argument("line")
 
     fb = sub.add_parser("feedback", help="record user accept/reject/certification feedback")
@@ -170,6 +188,8 @@ def main() -> int:
     fb.add_argument("--certify", choices=["head", "flag"], default=None)
     fb.add_argument("--head", default=None)
     fb.add_argument("--flag", default=None)
+    fb.add_argument("--no-verify", action="store_true",
+                    help="DEV ONLY: skip the root integrity gate")
 
     dm = sub.add_parser("daemon", help="run per-user Unix socket daemon")
     dm.add_argument("--socket", default=None)
@@ -220,7 +240,21 @@ def main() -> int:
         status = 1 if ns.cmd == "suggest" else ns.status
         req = {"op": "postexec", "cmd": ns.line, "status": status, "cwd": ns.cwd,
                "ticks": getattr(ns, "ticks", 1)}
-        resp = query_daemon_or_local(req, fallback_engine=_make_local_engine())
+        from nlaze.integrity import IntegrityError
+
+        def _fallback():
+            if getattr(ns, "no_verify", False):
+                return HarnessEngine(store=Store(default_usage_path()),
+                                     policy=Policy(default_policy_path()))
+            return _make_local_engine()
+
+        try:
+            # Building the fallback is deferred until there is no daemon.
+            resp = query_daemon_or_local(req, fallback_engine=_fallback)
+        except IntegrityError as exc:
+            # Fail closed: if integrity fails, answer nothing (B3).
+            print(f"nlaze: integrity failure — {exc}", file=sys.stderr)
+            return 3
         if ns.json:
             print(json.dumps(resp))
         else:
@@ -240,7 +274,17 @@ def main() -> int:
             "head": ns.head,
             "flag": ns.flag,
         }
-        resp = query_daemon_or_local(req, fallback_engine=_make_local_engine())
+        from nlaze.integrity import IntegrityError
+        try:
+            if getattr(ns, "no_verify", False):
+                eng = HarnessEngine(store=Store(default_usage_path()),
+                                    policy=Policy(default_policy_path()))
+                resp = eng.handle_request(req)
+            else:
+                resp = query_daemon_or_local(req, fallback_engine=_make_local_engine)
+        except IntegrityError as exc:
+            print(f"nlaze: integrity failure — {exc}", file=sys.stderr)
+            return 3
         if ns.json:
             print(json.dumps(resp))
         return 0
@@ -276,15 +320,11 @@ def main() -> int:
         return 0
 
     if ns.cmd == "daemon":
-        # Boot gate: hash the harness against the root manifest and verify BOTH
-        # Ed25519 signatures. A failure refuses to start (design decision 9).
-        if not ns.no_verify:
-            from nlaze.integrity import IntegrityError, require_verified
-            try:
-                require_verified()
-            except IntegrityError as exc:
-                print(f"nlazed: refusing to start — {exc}", file=sys.stderr)
-                return 1
+        # Boot gate: the engine verifies BOTH keys exactly once (avoid the
+        # double-hash/double-log the final pass caught). Integrity failure =>
+        # exit 3, a DISTINCT code so the unit can RestartPreventExitStatus=3
+        # instead of restart-storming on a permanent failure (B2/B8).
+        from nlaze.integrity import IntegrityError
         predict_fn = None
         model_dir = ns.model or default_model_path()
         if model_dir:
@@ -295,18 +335,21 @@ def main() -> int:
         else:
             print("daemon: no model configured (set NLAZE_MODEL) — "
                   "deterministic ranking only", file=sys.stderr)
-        eng = HarnessEngine(
-            store=Store(default_usage_path()),
-            policy=Policy(default_policy_path()),
-            predict_fn=predict_fn,
-            verify_integrity=not ns.no_verify,
-        )
+        try:
+            eng = HarnessEngine(
+                store=Store(default_usage_path()),
+                policy=Policy(default_policy_path()),
+                predict_fn=predict_fn,
+                verify_integrity=not ns.no_verify,
+            )
+        except IntegrityError as exc:
+            print(f"nlazed: refusing to start — {exc}", file=sys.stderr)
+            return 3
         sock = Path(ns.socket) if ns.socket else default_socket_path()
         srv = DaemonServer(sock, eng, exec_argv=[sys.executable, "-m", "nlaze.cli",
                                                  "daemon", "--socket", str(sock)] +
                            (["--model", str(model_dir)] if model_dir else []))
-        srv.serve_forever()
-        return 0
+        return 0 if srv.serve_forever() else 3
 
     if ns.cmd == "allowlist":
         return _allowlist(ns)

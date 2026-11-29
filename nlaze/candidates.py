@@ -412,13 +412,19 @@ def retrieve_candidates(
         # Draw from the read-only PATH index (§5), falling back to the corpus
         # prior. Cheap length prefilter keeps the daemon loop bounded.
         from nlaze.index import command_priors
+        typed_head_resolves = head_resolves(head)
         for cand_head, prior in command_priors().items():
             curated = cand_head in _COMMAND_PRIOR
             if not curated:
                 # Index-only heads (installed but not corpus-prior): a full
                 # edit-distance window matches every short binary (cd -> mcd,
                 # chwd, cc...) and resurrects filler noise (kubectl -> keyctl).
-                # Require a SINGLE-character typo and never match short heads.
+                # Require a SINGLE-character typo, never match short heads, and
+                # NEVER rewrite a head that already resolves — the typo must be
+                # in the tail (opencode --remove-databse must not become
+                # opencode2 --remove-databse / dockerd system prun / egrep).
+                if typed_head_resolves:
+                    continue
                 if len(head) <= 3 or damerau_levenshtein(head.lower(), cand_head) > 1:
                     continue
             max_dist = 2 if len(head) <= 3 else 3

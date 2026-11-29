@@ -91,6 +91,14 @@ class HarnessEngine:
             from nlaze.integrity import generation, require_verified
             require_verified()          # raises + logs on any failed key
             self._generation = generation()
+        # Warm the read-only PATH index OFF the hot path. The first scan of
+        # /usr/bin can take ~100 ms; doing it at construction keeps per-command
+        # latency at the steady-state value (final-pass index cost note).
+        try:
+            from nlaze.index import command_priors
+            command_priors()
+        except Exception:
+            pass
 
     def manifest_changed(self) -> bool:
         """True iff the package hook bumped the manifest generation (§3 reload)."""
@@ -396,12 +404,15 @@ class HarnessEngine:
         if op in ("postexec", "feedback"):
             from nlaze.decision_log import record
             try:
+                # Feedback has no lane/confidence by nature; label it honestly
+                # instead of logging "?" (audit B7).
+                is_fb = op == "feedback"
                 record(
                     input_hash=self.store.hash_input(req.get("cmd", req.get("input", ""))),
-                    lane=resp.get("lane", resp.get("error", "?")),
+                    lane="feedback" if is_fb else resp.get("lane", resp.get("error", "?")),
                     reason=resp.get("reason", ""),
                     confidence=resp.get("confidence"),
-                    source=resp.get("source", ""),
+                    source="feedback" if is_fb else resp.get("source", ""),
                     elapsed_us=int((time.perf_counter() - started) * 1_000_000),
                 )
             except Exception:  # logging must never break a decision
@@ -422,6 +433,21 @@ class DaemonServer:
         self._uid = os.getuid()
         # argv to re-exec this daemon on a verified manifest generation bump.
         self.exec_argv = exec_argv
+        self._integrity_failed = False
+
+    def _shutdown_failed(self) -> None:
+        """Refuse service permanently: unlink the socket so clients go silent."""
+        self._stop.set()
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+        try:
+            if self.sock_path.exists():
+                self.sock_path.unlink()
+        except OSError:
+            pass
 
     def _maybe_reload(self) -> bool:
         """Package hook bumped the manifest: re-verify both keys, then re-exec.
@@ -431,13 +457,14 @@ class DaemonServer:
         """
         if not self.engine.manifest_changed():
             return False
-        from nlaze.integrity import log_integrity, require_verified, verify
+        from nlaze.integrity import log_integrity, verify
         report = verify()
         log_integrity(report)
         if not report.get("ok"):
             print(f"nlazed: manifest bump FAILED verification "
                   f"[{report.get('failed')}]: {report.get('detail')}", file=sys.stderr)
-            self._stop.set()          # refuse to run; no re-exec
+            self._integrity_failed = True
+            self._shutdown_failed()
             return False
         # Verified. Adopt the new generation before re-exec so a stubbed/exec
         # failure cannot loop, then replace this process with the new code.
@@ -470,7 +497,8 @@ class DaemonServer:
         except OSError:
             return False
 
-    def serve_forever(self) -> None:
+    def serve_forever(self) -> bool:
+        """Serve until stopped. Returns False if integrity verification failed."""
         if self._sock is None:
             self._sock = self._prepare_socket()
         while not self._stop.is_set():
@@ -499,6 +527,7 @@ class DaemonServer:
                 conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
             # Finish the current request, then honour a verified manifest bump.
             self._maybe_reload()
+        return not self._integrity_failed
 
     def start_background(self) -> None:
         self._sock = self._prepare_socket()
@@ -525,9 +554,14 @@ def query_daemon_or_local(
     req: dict,
     *,
     sock_path: str | Path | None = None,
-    fallback_engine: HarnessEngine | None = None,
+    fallback_engine: "HarnessEngine | Callable[[], HarnessEngine] | None" = None,
 ) -> dict:
-    """Send request to the per-user Unix socket daemon; fallback to in-process engine."""
+    """Send request to the per-user Unix socket daemon; fallback to in-process engine.
+
+    `fallback_engine` may be a zero-arg factory (preferred): the engine is then
+    built only when there is no daemon, so its integrity gate is not run — and
+    does not fail — on the happy path (final-pass B3/B8).
+    """
     target = Path(sock_path) if sock_path is not None else default_socket_path()
     if target.exists():
         try:
@@ -546,5 +580,6 @@ def query_daemon_or_local(
         except OSError:
             pass
     if fallback_engine is not None:
-        return fallback_engine.handle_request(req)
+        eng = fallback_engine() if callable(fallback_engine) else fallback_engine
+        return eng.handle_request(req)
     raise RuntimeError(f"daemon socket {target} unavailable and no fallback_engine provided")

@@ -25,6 +25,10 @@ def _run(tmp_path, monkeypatch, args):
     monkeypatch.setenv("NLAZE_POLICY_PATH", str(tmp_path / "p.sqlite"))
     monkeypatch.setenv("NLAZE_USAGE_PATH", str(tmp_path / "u.sqlite"))
     monkeypatch.setenv("NLAZE_SOCKET_PATH", str(tmp_path / "d.sock"))
+    monkeypatch.setenv("NLAZE_INDEX_PATH", str(tmp_path / "index.sqlite"))
+    if "--no-verify" not in args and args and len(args) > 1 \
+            and args[1] in {"hook-postexec", "suggest", "feedback"}:
+        args = [args[0], args[1], "--no-verify"] + list(args[2:])
     old_argv = sys.argv
     sys.argv = ["nlaze"] + args
     try:

@@ -40,7 +40,7 @@ def test_cli_daemon_refuses_when_harness_tampered(prepared_world, monkeypatch, t
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(sys, "argv", ["nlaze", "daemon", "--socket",
                                       str(tmp_path / "d.sock")])
-    assert cli.main() == 1
+    assert cli.main() == 3
 
 
 def test_cli_daemon_no_verify_skips_gate(prepared_world, monkeypatch, tmp_path):
