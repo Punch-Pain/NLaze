@@ -174,6 +174,8 @@ def main() -> int:
     dm = sub.add_parser("daemon", help="run per-user Unix socket daemon")
     dm.add_argument("--socket", default=None)
     dm.add_argument("--model", default=None)
+    dm.add_argument("--no-verify", action="store_true",
+                    help="DEV ONLY: skip the root integrity gate (never used by the packaged unit)")
 
     sub.add_parser("fish-init", help="print fish shell integration script")
     sub.add_parser("init", help="install the fish hook and a systemd user unit")
@@ -274,6 +276,15 @@ def main() -> int:
         return 0
 
     if ns.cmd == "daemon":
+        # Boot gate: hash the harness against the root manifest and verify BOTH
+        # Ed25519 signatures. A failure refuses to start (design decision 9).
+        if not ns.no_verify:
+            from nlaze.integrity import IntegrityError, require_verified
+            try:
+                require_verified()
+            except IntegrityError as exc:
+                print(f"nlazed: refusing to start — {exc}", file=sys.stderr)
+                return 1
         predict_fn = None
         model_dir = ns.model or default_model_path()
         if model_dir:
@@ -288,9 +299,12 @@ def main() -> int:
             store=Store(default_usage_path()),
             policy=Policy(default_policy_path()),
             predict_fn=predict_fn,
+            verify_integrity=not ns.no_verify,
         )
         sock = Path(ns.socket) if ns.socket else default_socket_path()
-        srv = DaemonServer(sock, eng)
+        srv = DaemonServer(sock, eng, exec_argv=[sys.executable, "-m", "nlaze.cli",
+                                                 "daemon", "--socket", str(sock)] +
+                           (["--model", str(model_dir)] if model_dir else []))
         srv.serve_forever()
         return 0
 

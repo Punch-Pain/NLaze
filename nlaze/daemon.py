@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import time
 from pathlib import Path
 import socket
 import struct
@@ -77,12 +79,25 @@ class HarnessEngine:
         policy: Policy,
         predict_fn: Callable[[dict, dict], dict] | None = None,
         use_zoxide: bool = True,
+        verify_integrity: bool = False,
     ):
         self.store = store
         self.policy = policy
         self.reconditioner = Reconditioner(store)
         self.predict_fn = predict_fn
         self.use_zoxide = use_zoxide
+        self._generation: int | None = None
+        if verify_integrity:
+            from nlaze.integrity import generation, require_verified
+            require_verified()          # raises + logs on any failed key
+            self._generation = generation()
+
+    def manifest_changed(self) -> bool:
+        """True iff the package hook bumped the manifest generation (§3 reload)."""
+        if self._generation is None:
+            return False
+        from nlaze.integrity import generation_changed
+        return generation_changed(self._generation)
 
     def _observe_and_tick(self, cmd_line: str, ticks: int = 1) -> list[str]:
         """Increment command counter (§5.1) and apply any near-neighbor strikes (§5.2)."""
@@ -354,37 +369,83 @@ class HarnessEngine:
 
     def handle_request(self, req: dict) -> dict:
         op = req.get("op")
+        started = time.perf_counter()
         if op == "ping":
             return {"ok": True, "op": "pong"}
-        if op == "postexec":
-            return self.handle_postexec(
-                req.get("cmd", ""),
-                exit_status=int(req.get("status", 1)),
-                cwd=req.get("cwd"),
-                ticks=int(req.get("ticks", 1)),
-            )
-        if op == "feedback":
-            return self.handle_feedback(
-                input_text=req.get("input", ""),
-                correction=req.get("correction", ""),
-                accepted=bool(req.get("accepted", False)),
-                certify_kind=req.get("certify_kind"),
-                head=req.get("head"),
-                flag=req.get("flag"),
-            )
-        return {"ok": False, "error": f"unknown op {op!r}"}
+        try:
+            if op == "postexec":
+                resp = self.handle_postexec(
+                    req.get("cmd", ""),
+                    exit_status=int(req.get("status", 1)),
+                    cwd=req.get("cwd"),
+                    ticks=int(req.get("ticks", 1)),
+                )
+            elif op == "feedback":
+                resp = self.handle_feedback(
+                    input_text=req.get("input", ""),
+                    correction=req.get("correction", ""),
+                    accepted=bool(req.get("accepted", False)),
+                    certify_kind=req.get("certify_kind"),
+                    head=req.get("head"),
+                    flag=req.get("flag"),
+                )
+            else:
+                resp = {"ok": False, "error": f"unknown op {op!r}"}
+        except Exception as exc:  # noqa: BLE001
+            resp = {"ok": False, "error": str(exc)}
+        if op in ("postexec", "feedback"):
+            from nlaze.decision_log import record
+            try:
+                record(
+                    input_hash=self.store.hash_input(req.get("cmd", req.get("input", ""))),
+                    lane=resp.get("lane", resp.get("error", "?")),
+                    reason=resp.get("reason", ""),
+                    confidence=resp.get("confidence"),
+                    source=resp.get("source", ""),
+                    elapsed_us=int((time.perf_counter() - started) * 1_000_000),
+                )
+            except Exception:  # logging must never break a decision
+                pass
+        return resp
 
 
 class DaemonServer:
     """Per-user Unix domain socket daemon with 0700/0600 permissions and UID verification (§7)."""
 
-    def __init__(self, sock_path: str | Path, engine: HarnessEngine):
+    def __init__(self, sock_path: str | Path, engine: HarnessEngine,
+                 exec_argv: list[str] | None = None):
         self.sock_path = Path(sock_path).expanduser()
         self.engine = engine
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._uid = os.getuid()
+        # argv to re-exec this daemon on a verified manifest generation bump.
+        self.exec_argv = exec_argv
+
+    def _maybe_reload(self) -> bool:
+        """Package hook bumped the manifest: re-verify both keys, then re-exec.
+
+        On verification failure we STOP serving (do not re-exec); the hook then
+        fails closed to silence (design decision 9). Returns True if we re-exec.
+        """
+        if not self.engine.manifest_changed():
+            return False
+        from nlaze.integrity import log_integrity, require_verified, verify
+        report = verify()
+        log_integrity(report)
+        if not report.get("ok"):
+            print(f"nlazed: manifest bump FAILED verification "
+                  f"[{report.get('failed')}]: {report.get('detail')}", file=sys.stderr)
+            self._stop.set()          # refuse to run; no re-exec
+            return False
+        # Verified. Adopt the new generation before re-exec so a stubbed/exec
+        # failure cannot loop, then replace this process with the new code.
+        from nlaze.integrity import generation
+        self.engine._generation = generation()
+        argv = self.exec_argv or [sys.executable, "-m", "nlaze.cli", "daemon"]
+        os.execv(argv[0], argv)       # never returns
+        return True
 
     def _prepare_socket(self) -> socket.socket:
         self.sock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -436,6 +497,8 @@ class DaemonServer:
                 except Exception as exc:  # noqa: BLE001
                     resp = {"ok": False, "error": str(exc)}
                 conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+            # Finish the current request, then honour a verified manifest bump.
+            self._maybe_reload()
 
     def start_background(self) -> None:
         self._sock = self._prepare_socket()

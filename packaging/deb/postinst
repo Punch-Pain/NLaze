@@ -1,0 +1,15 @@
+#!/bin/sh
+# debian/nlaze.postinst -> /var/lib/dpkg/info/nlaze.postinst
+# Verified: Debian Policy ch.6 — https://www.debian.org/doc/debian-policy/ch-maintainerscripts.html
+# $1 is the ACTION (configure / triggered / abort-*), NOT a version count.
+# On UPGRADE dpkg calls `postinst configure <old-version>`, so $2 is non-empty.
+# `DPkg::Post-Invoke` was rejected: no package identity, misses direct `dpkg -i`.
+set -e
+
+if [ "$1" = "configure" ] && [ -n "$2" ]; then
+    /usr/bin/nlaze-manifest update || :
+fi
+
+#DEBHELPER#
+
+exit 0

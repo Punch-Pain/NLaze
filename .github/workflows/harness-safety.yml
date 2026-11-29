@@ -34,8 +34,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends fish bubblewrap ripgrep
           cargo --version
 
-      - name: Build nlaze-hook (Rust thin client)
-        run: cargo build --release --manifest-path rust/nlaze-hook/Cargo.toml
+      - name: Build Rust binaries (nlaze-hook + nlaze-manifest)
+        run: |
+          cargo build --release --manifest-path rust/nlaze-hook/Cargo.toml
+          cargo build --release --manifest-path rust/nlaze-manifest/Cargo.toml
 
       - name: Install Python test dependencies
         run: |
@@ -55,6 +57,7 @@ jobs:
       - name: Run harness test suite
         env:
           NLAZE_HOOK_BIN: ${{ github.workspace }}/rust/nlaze-hook/target/release/nlaze-hook
+          NLAZE_MANIFEST_BIN: ${{ github.workspace }}/rust/nlaze-manifest/target/release/nlaze-manifest
         run: python -m pytest tests -q
 
       - name: Danger-table coverage gate (Arm 4 must be 100%)

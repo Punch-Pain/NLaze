@@ -55,7 +55,7 @@ git -C /tmp/work add README.md
 git -C /tmp/work commit -q -m "init"
 
 # 1. Start the nlaze daemon in background inside the sandbox
-nlaze daemon --socket $NLAZE_SOCKET_PATH &
+nlaze daemon --socket $NLAZE_SOCKET_PATH --no-verify &
 set -l daemon_pid $last_pid
 for i in (seq 1 30)
     if test -S $NLAZE_SOCKET_PATH

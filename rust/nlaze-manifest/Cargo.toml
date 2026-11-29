@@ -1,0 +1,17 @@
+[package]
+name = "nlaze-manifest"
+version = "0.6.0"
+edition = "2021"
+description = "NLaze root integrity manifest: BLAKE3 hashes + dual Ed25519 signatures"
+license = "Apache-2.0"
+
+[dependencies]
+blake3 = "1"
+ed25519-dalek = "2"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
