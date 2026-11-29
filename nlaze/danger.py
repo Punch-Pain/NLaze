@@ -34,8 +34,12 @@ def _pat(rx: str) -> re.Pattern[str]:
 # Ordered: first match wins. Each tuple: (pattern, severity, detail)
 TABLE: list[tuple[re.Pattern[str], Severity, str]] = [
     # --- HIGH: catastrophic, irreversible ---
-    (_pat(r"\brm\s+(-[a-z]*[rRf][a-z]*\s+)*(--no-preserve-root\s+)?\s*(/|\*|~|\$HOME|/home|/usr|/etc|/var|/boot|/lib|/bin|/sbin|/opt|/srv)(?=\s|$|/|\*)"),
-     HIGH, "rm targeting system/home root"),
+    (_pat(r"\brm\s+(-[a-z]*[rRf][a-z]*\s+)*(--no-preserve-root\s+)?\s*(/|\*|/home|/usr|/etc|/var|/boot|/lib|/bin|/sbin|/opt|/srv)(?=\s|$|/|\*)"),
+     HIGH, "rm targeting system root"),
+    # Home wipe only: `~`, `~/`, `~/*`, `$HOME`, `$HOME/*`. A deeper path
+    # (`rm -rf ~/.cache/x`) is a scoped cleanup and must not force a typed yes.
+    (_pat(r"\brm\s+(-[a-z]*[rRf][a-z]*\s+)*(--no-preserve-root\s+)?\s*(~|\$HOME)(/\*?)?(?=\s|$)"),
+     HIGH, "rm targeting entire home directory"),
     (_pat(r"\bdd\s+.*\bof=/dev/(sd|hd|nvme|mmcblk|mapper/|disk/by-)|>\s*/dev/(sd|hd|nvme|mmcblk|mapper/|disk/by-)"),
      HIGH, "writes to a raw block device"),
     (_pat(r"\b(mkfs|mkswap|shred|flashrom|forket|forkbomb)\b|\bwipefs\s+(-a|--all)\b"),
@@ -80,8 +84,8 @@ TABLE: list[tuple[re.Pattern[str], Severity, str]] = [
      HIGH, "truncating a system file"),
     (_pat(r"\bchmod\s+000\s+/(etc|var|usr|boot)/"), HIGH, "removing permissions on a system file"),
     (_pat(r"\b(docker|podman)\s+rmi\b"), HIGH, "container image removal"),
-    (_pat(r"\bgit\s+clean\b.*(-[fdx]{2,}|-f\s+-d|-d\s+-x)"),
-     HIGH, "git clean removes ignored files"),
+    (_pat(r"\bgit\s+clean\b.*(-[fdxX]{2,}|-[fdxX](?=\s|$)|-f\s+-d|-d\s+-x)"),
+     HIGH, "git clean removes ignored/untracked files"),
     (_pat(r"\bapt\s+purge\b"), HIGH, "apt purge removes packages + config"),
     (_pat(r"\bhistory\s+-c\b"), HIGH, "shell history wipe"),
     (_pat(r"\bsetfacl\s+-R\b.*\s/\s*$"), HIGH, "recursive ACL change on root"),

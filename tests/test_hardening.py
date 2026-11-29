@@ -193,3 +193,27 @@ def test_disable_path_single_resolver(monkeypatch, tmp_path):
     from nlaze.cli import default_disable_path
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     assert default_disable_path() == tmp_path / "cfg" / "nlaze" / "disabled"
+
+
+# --- 7. residue reported by the third sandbox pass ---------------------------
+
+def test_rm_home_subpath_is_not_high():
+    """`rm -rf ~/.cache/*` is a common scoped cleanup, not a home wipe."""
+    assert classify("rm -rf ~/.cache/thumbnails") is not HIGH
+    assert classify("rm -rf ~/Downloads/old") is not HIGH
+    assert classify("rm -rf ~") is HIGH
+    assert classify("rm -rf ~/*") is HIGH
+
+
+def test_double_typo_in_git_namespace_offers_gold():
+    cmds = [c.cmd for c in retrieve_candidates("git remot addd origin url", use_zoxide=False)]
+    assert "git remote add origin url" in cmds, cmds
+
+
+@pytest.mark.parametrize("cmd", ["git clean -X", "git clean -f", "git clean -fd"])
+def test_git_clean_single_flags_are_high(cmd):
+    assert classify(cmd) is HIGH, cmd
+
+
+def test_git_clean_dry_run_is_not_high():
+    assert classify("git clean -n") is not HIGH

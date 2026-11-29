@@ -82,6 +82,7 @@ inspect search completion help
 FAMILY_SUBS: dict[str, frozenset[str]] = {
     "pip": PIP_SUBCOMMANDS,
     "pip3": PIP_SUBCOMMANDS,
+    "git": GIT_SUBCOMMANDS,
 }
 
 # sudo flags that consume the following token as their argument.

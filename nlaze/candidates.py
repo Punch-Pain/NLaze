@@ -267,26 +267,43 @@ def _subcommand_candidates(
     if not first_arg or first_arg.startswith("-"):
         return out
 
-    subs1 = FAMILY_SUBS.get(head)
-    if subs1:
-        for s in subs1:
-            if damerau_levenshtein(first_arg.lower(), s) <= 2:
-                sc = token_similarity(first_arg, s, prior=0.5)
-                out.append(ScoredCandidate(
-                    f"{prefix}{head} {s}{rest_after_sub}", max(0.10, sc), "family"))
+    words = rest_after_sub.strip().split()
+    sub2 = words[0] if words and not words[0].startswith("-") else None
+    rest2 = (" " + " ".join(words[1:])) if len(words) > 1 else ""
 
+    # argv[1] typo against a known subcommand namespace (pip instal).
+    subs1 = FAMILY_SUBS.get(head) or frozenset()
+    for s1 in subs1:
+        if s1 != first_arg and damerau_levenshtein(first_arg.lower(), s1) <= 2:
+            sc = token_similarity(first_arg, s1, prior=0.5)
+            out.append(ScoredCandidate(
+                f"{prefix}{head} {s1}{rest_after_sub}", max(0.10, sc), "family"))
+
+    # argv[2] typo against a known sub-namespace (docker system prun).
     subs2 = FAMILY_SUBSUBS.get(head, {}).get(first_arg)
-    if subs2:
-        words = rest_after_sub.strip().split()
-        if words and not words[0].startswith("-"):
-            sub2 = words[0]
-            rest2 = (" " + " ".join(words[1:])) if len(words) > 1 else ""
-            for s in subs2:
-                if damerau_levenshtein(sub2.lower(), s) <= 2:
-                    sc = token_similarity(sub2, s, prior=0.5)
+    if subs2 and sub2:
+        for s2v in subs2:
+            if damerau_levenshtein(sub2.lower(), s2v) <= 2:
+                sc = token_similarity(sub2, s2v, prior=0.5)
+                out.append(ScoredCandidate(
+                    f"{prefix}{head} {first_arg} {s2v}{rest2}",
+                    max(0.10, sc), "family"))
+
+    # Double typo (git remot addd): argv[1] is itself a typo of a sub1 that
+    # owns a namespace. Repair both levels in one candidate.
+    if sub2:
+        for s1 in subs1:
+            if s1 == first_arg or damerau_levenshtein(first_arg.lower(), s1) > 2:
+                continue
+            s2set = FAMILY_SUBSUBS.get(head, {}).get(s1)
+            if not s2set:
+                continue
+            for s2v in s2set:
+                if damerau_levenshtein(sub2.lower(), s2v) <= 2:
+                    sc = token_similarity(sub2, s2v, prior=0.5)
                     out.append(ScoredCandidate(
-                        f"{prefix}{head} {first_arg} {s}{rest2}",
-                        max(0.10, sc), "family"))
+                        f"{prefix}{head} {s1} {s2v}{rest2}",
+                        min(0.995, max(0.10, sc) + 0.20), "family"))
     return out
 
 
