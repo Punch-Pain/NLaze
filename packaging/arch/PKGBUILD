@@ -1,0 +1,50 @@
+# Maintainer: Punch Pain
+# Release artifacts upstream.pub / release.sig / models/model.safetensors are
+# produced by the release pipeline (see packaging/README.md) and published as
+# GitHub release assets. Replace the source=() entries below with the tagged
+# tarball + asset URLs for a real release build.
+pkgname=nlaze
+pkgver=0.6.0
+pkgrel=1
+pkgdesc="Intent-aware shell command correction harness"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Punch-Pain/NLaze"
+license=('Apache-2.0')
+depends=('python' 'fish' 'bubblewrap')
+makedepends=('cargo' 'rust')
+# source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+#         "upstream.pub::$url/releases/download/v$pkgver/upstream.pub"
+#         "release.sig::$url/releases/download/v$pkgver/release.sig"
+#         "model.safetensors::$url/releases/download/v$pkgver/model.safetensors")
+source=("git+$url#branch=main")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/NLaze"
+  cargo build --release --locked --manifest-path rust/nlaze-hook/Cargo.toml
+  cargo build --release --locked --manifest-path rust/nlaze-manifest/Cargo.toml
+}
+
+package() {
+  cd "$srcdir/NLaze"
+  install -d "$pkgdir/usr/lib/nlaze/nlaze" "$pkgdir/usr/lib/nlaze/models"
+  install -d "$pkgdir/usr/bin" "$pkgdir/usr/share/libalpm/hooks"
+  install -d -m755 "$pkgdir/var/lib/nlaze"
+
+  cp -r nlaze/. "$pkgdir/usr/lib/nlaze/nlaze/"
+  install -m755 packaging/bin/nlaze          "$pkgdir/usr/bin/nlaze"
+  install -m755 rust/nlaze-hook/target/release/nlaze-hook \
+                                             "$pkgdir/usr/bin/nlaze-hook"
+  install -m755 rust/nlaze-manifest/target/release/nlaze-manifest \
+                                             "$pkgdir/usr/bin/nlaze-manifest"
+  install -m644 packaging/pacman/30-nlaze-manifest.hook \
+                                             "$pkgdir/usr/share/libalpm/hooks/"
+
+  # Release artifacts (present in a real release build).
+  [ -f "$srcdir/upstream.pub" ] && install -m644 "$srcdir/upstream.pub" "$pkgdir/usr/lib/nlaze/"
+  [ -f "$srcdir/release.sig" ]  && install -m644 "$srcdir/release.sig"  "$pkgdir/usr/lib/nlaze/"
+  [ -f "$srcdir/model.safetensors" ] && \
+      install -m644 "$srcdir/model.safetensors" "$pkgdir/usr/lib/nlaze/models/"
+
+  chmod 755 "$pkgdir/var/lib/nlaze"
+}

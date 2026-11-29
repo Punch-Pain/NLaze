@@ -1,0 +1,7 @@
+#!/bin/sh
+# /usr/bin/nlaze — console entrypoint for the installed Python harness.
+# The package installs the Python tree at /usr/lib/nlaze and the Rust binaries
+# at /usr/bin. Nothing here loads a model; nlaze-hook talks to the daemon.
+PYTHONPATH="/usr/lib/nlaze${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec python3 -c 'import sys; from nlaze.cli import main; sys.exit(main())' "$@"

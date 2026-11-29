@@ -131,7 +131,21 @@ fn generate_keypair(dir: &Path, prefix: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn require_release(gate: bool) -> Result<(), String> {
+    if !gate {
+        return Ok(());
+    }
+    // B4: release signing must never happen on an installed machine. This is a
+    // speed bump, not a boundary (root is out of scope), but it makes the
+    // provenance key impossible to use by accident from /usr/bin.
+    if std::env::var("NLAZE_RELEASE").as_deref() != Ok("1") {
+        return Err("release tooling: set NLAZE_RELEASE=1 (never run this on an installed machine)".into());
+    }
+    Ok(())
+}
+
 fn cmd_gen_keys(state: &Path, upstream: bool) -> Result<(), String> {
+    require_release(upstream)?;
     generate_keypair(state, "machine")?;
     if upstream {
         generate_keypair(state, "upstream")?;
@@ -142,6 +156,7 @@ fn cmd_gen_keys(state: &Path, upstream: bool) -> Result<(), String> {
 
 fn cmd_sign_release(harness_root: &Path, weights: &Path, key: &Path, out: &Path,
                     upstream_pub: &Path) -> Result<(), String> {
+    require_release(true)?;
     let harness = hash_harness(harness_root)?;
     let w = blake3_file(weights)?;
     let artifacts = artifacts_value(&harness, &w);

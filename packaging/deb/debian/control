@@ -1,0 +1,16 @@
+Source: nlaze
+Section: shells
+Priority: optional
+Maintainer: Punch Pain <punch-pain@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), cargo, rustc
+Standards-Version: 4.6.2
+Homepage: https://github.com/Punch-Pain/NLaze
+Rules-Requires-Root: no
+
+Package: nlaze
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, python3, fish, bubblewrap
+Description: Intent-aware shell command correction harness
+ NLaze corrects failed shell commands in the invoking user's space. It never
+ escalates privileges and refuses to run if its root-owned manifest fails
+ verification.

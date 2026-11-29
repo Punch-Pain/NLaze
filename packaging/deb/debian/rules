@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --locked --manifest-path rust/nlaze-hook/Cargo.toml
+	cargo build --release --locked --manifest-path rust/nlaze-manifest/Cargo.toml
+
+override_dh_auto_install:
+	install -d debian/nlaze/usr/lib/nlaze/nlaze
+	install -d debian/nlaze/usr/lib/nlaze/models
+	install -d debian/nlaze/usr/bin
+	install -d debian/nlaze/var/lib/nlaze
+	cp -r nlaze/. debian/nlaze/usr/lib/nlaze/nlaze/
+	install -m755 packaging/bin/nlaze debian/nlaze/usr/bin/nlaze
+	install -m755 rust/nlaze-hook/target/release/nlaze-hook debian/nlaze/usr/bin/nlaze-hook
+	install -m755 rust/nlaze-manifest/target/release/nlaze-manifest debian/nlaze/usr/bin/nlaze-manifest
+	install -m644 upstream.pub debian/nlaze/usr/lib/nlaze/upstream.pub
+	install -m644 release.sig debian/nlaze/usr/lib/nlaze/release.sig
+	install -m644 model.safetensors debian/nlaze/usr/lib/nlaze/models/model.safetensors
+	# maintainer script must be executable (final-pass B9)
+	chmod 0755 debian/nlaze/DEBIAN/postinst
+
+override_dh_auto_test:
+	# no test suite in the package build; CI runs it

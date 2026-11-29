@@ -1,14 +1,16 @@
 # /usr/share/libalpm/hooks/30-nlaze-manifest.hook
 # Verified against alpm-hooks(5): https://man.archlinux.org/man/alpm-hooks.5
-# Operation=Upgrade fires ONLY when nlaze is already installed (install ->
-# Operation=Install). Exec is NOT a shell: no pipes, no &&, no redirection.
+# Install AND Upgrade: a fresh install has no manifest yet, so the daemon would
+# refuse to start forever if only Upgrade fired (final-pass B1).
+# Exec is NOT a shell: no pipes, no &&, no redirection.
 [Trigger]
+Operation = Install
 Operation = Upgrade
 Type = Package
 Target = nlaze
 
 [Action]
-Description = Update NLaze root integrity manifest
+Description = Create/update NLaze root integrity manifest
 When = PostTransaction
 Exec = /usr/bin/nlaze-manifest update
 Depends = nlaze

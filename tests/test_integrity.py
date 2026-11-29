@@ -59,7 +59,7 @@ class World:
         }
 
     def run(self, *args: str) -> tuple[int, dict]:
-        r = subprocess.run([self.binary, *args], env=self.env(),
+        r = subprocess.run([self.binary, *args], env={**self.env(), "NLAZE_RELEASE": "1"},
                            capture_output=True, text=True, timeout=10)
         try:
             data = json.loads(r.stdout.strip().splitlines()[-1])
