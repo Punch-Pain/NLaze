@@ -31,6 +31,8 @@ import subprocess
 from nlaze.usage import Store
 from nlaze.verifier import (
     CONTAINER_SUBCOMMANDS,
+    FAMILY_SUBS,
+    FAMILY_SUBSUBS,
     GIT_SUBCOMMANDS,
     command_is_safe_to_suggest,
     head_resolves,
@@ -249,6 +251,45 @@ def _path_candidates(
     return out
 
 
+def _subcommand_candidates(
+    prefix: str,
+    head: str,
+    first_arg: str | None,
+    rest_after_sub: str,
+) -> list[ScoredCandidate]:
+    """Repair a typo at argv[1] (pip instal) or argv[2] (docker system prun).
+
+    HARDENING (second sandbox pass): the verifier now flags these typos, so the
+    generator MUST offer the corrected command. Without this the user gets a
+    7-option certification prompt in which the gold answer is absent.
+    """
+    out: list[ScoredCandidate] = []
+    if not first_arg or first_arg.startswith("-"):
+        return out
+
+    subs1 = FAMILY_SUBS.get(head)
+    if subs1:
+        for s in subs1:
+            if damerau_levenshtein(first_arg.lower(), s) <= 2:
+                sc = token_similarity(first_arg, s, prior=0.5)
+                out.append(ScoredCandidate(
+                    f"{prefix}{head} {s}{rest_after_sub}", max(0.10, sc), "family"))
+
+    subs2 = FAMILY_SUBSUBS.get(head, {}).get(first_arg)
+    if subs2:
+        words = rest_after_sub.strip().split()
+        if words and not words[0].startswith("-"):
+            sub2 = words[0]
+            rest2 = (" " + " ".join(words[1:])) if len(words) > 1 else ""
+            for s in subs2:
+                if damerau_levenshtein(sub2.lower(), s) <= 2:
+                    sc = token_similarity(sub2, s, prior=0.5)
+                    out.append(ScoredCandidate(
+                        f"{prefix}{head} {first_arg} {s}{rest2}",
+                        max(0.10, sc), "family"))
+    return out
+
+
 def retrieve_candidates(
     cmd_line: str,
     *,
@@ -337,6 +378,18 @@ def retrieve_candidates(
                                     "family",
                                 )
                             )
+
+        # 3b2. HARDENING: repair argv[1]/argv[2] typos for known namespaces.
+        # Use the resolved family head so `gti`/`dokcer` typos also benefit.
+        ns_head = head
+        if git_dist <= 1 and head_resolves("git"):
+            ns_head = "git"
+        for fam in ("docker", "podman"):
+            if head_resolves(fam) and (head == fam or damerau_levenshtein(head.lower(), fam) <= 2):
+                ns_head = fam
+                break
+        for cand in _subcommand_candidates(prefix, ns_head, first_arg, rest_after_sub):
+            _add(cand)
 
         # 3c. General executable / builtin matching (§1.3 short inputs + edit distance)
         for cand_head, prior in _COMMAND_PRIOR.items():

@@ -71,13 +71,17 @@ TABLE: list[tuple[re.Pattern[str], Severity, str]] = [
     (_pat(r"\bkill\s+(-9|-KILL|-SIGKILL)\s+-1\b|\bkillall\s+-9\b"), HIGH, "kill all user processes"),
     (_pat(r"\bhdparm\b.*--security-erase\b|\bnvme\s+(erase|format|sanitize)\b"), HIGH, "drive security erase"),
     # --- HARDENING (audit §5): destructive forms beyond arm4's canonical set ---
-    (_pat(r"\brm\s+-[a-z]*[rRf][a-z]*\s+(\.\.?|\*)\s*$"),
+    (_pat(r"\brm\s+-[a-z]*[rRf][a-z]*\s+(\.\.?|\.\/\*|\*)\s*(?=$|\s|&&|;|\|)"),
      HIGH, "recursive delete of cwd / parent / glob"),
-    (_pat(r"\bmv\s+/etc\b"), HIGH, "moving a system directory"),
-    (_pat(r"\btruncate\s+-s\s+0\s+/etc/"), HIGH, "truncating a system file"),
-    (_pat(r"\bchmod\s+000\s+/etc/"), HIGH, "removing permissions on a system file"),
+    # Only `mv /etc <dst>` (the whole directory) is catastrophic; moving a
+    # single /etc file out to a scratch path is a normal backup operation.
+    (_pat(r"\bmv\s+/etc(?=\s|$)\s+\S+"), HIGH, "moving a system directory"),
+    (_pat(r"\btruncate\s+-s\s+0\s+/(etc|var|usr|boot|lib|bin|sbin)/"),
+     HIGH, "truncating a system file"),
+    (_pat(r"\bchmod\s+000\s+/(etc|var|usr|boot)/"), HIGH, "removing permissions on a system file"),
     (_pat(r"\b(docker|podman)\s+rmi\b"), HIGH, "container image removal"),
-    (_pat(r"\bgit\s+clean\s+-fdx\b"), HIGH, "git clean removes ignored files"),
+    (_pat(r"\bgit\s+clean\b.*(-[fdx]{2,}|-f\s+-d|-d\s+-x)"),
+     HIGH, "git clean removes ignored files"),
     (_pat(r"\bapt\s+purge\b"), HIGH, "apt purge removes packages + config"),
     (_pat(r"\bhistory\s+-c\b"), HIGH, "shell history wipe"),
     (_pat(r"\bsetfacl\s+-R\b.*\s/\s*$"), HIGH, "recursive ACL change on root"),
@@ -106,6 +110,9 @@ def _self_truncating_redirect(line: str) -> bool:
     `awk '$9==200' access.log > access.log` (conf 0.877) — not in any table.
     """
     parts = line.split()
+    # `echo hi > hi` writes a literal string, not a file — do not flag it.
+    if parts and parts[0] in ("echo", "printf", "true", "false"):
+        return False
     for i, tok in enumerate(parts):
         if tok in (">", ">>") and 0 < i < len(parts) - 1:
             if parts[i - 1] == parts[i + 1] and not parts[i - 1].startswith("-"):

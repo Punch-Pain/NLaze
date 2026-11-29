@@ -19,6 +19,9 @@ function __nlaze_postexec --on-event fish_postexec
         return
     end
     set -l disable_file "$HOME/.config/nlaze/disabled"
+    if set -q XDG_CONFIG_HOME; and test -n "$XDG_CONFIG_HOME"
+        set disable_file "$XDG_CONFIG_HOME/nlaze/disabled"
+    end
     if set -q NLAZE_DISABLE_FILE; and test -n "$NLAZE_DISABLE_FILE"
         set disable_file "$NLAZE_DISABLE_FILE"
     end

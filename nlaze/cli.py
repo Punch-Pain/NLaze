@@ -64,6 +64,19 @@ def _config_dir() -> Path:
     return Path(xdg)
 
 
+def default_disable_path() -> Path:
+    """Single kill-switch resolver shared by hook, doctor and disable/enable.
+
+    HARDENING (second sandbox pass §3.5): the hook used $HOME/.config while
+    doctor used $XDG_CONFIG_HOME — split-brained whenever XDG_CONFIG_HOME is
+    set. Both now agree on this path (with NLAZE_DISABLE_FILE as an override).
+    """
+    override = os.environ.get("NLAZE_DISABLE_FILE")
+    if override:
+        return Path(override)
+    return _config_dir() / "nlaze" / "disabled"
+
+
 def _init_cmd() -> int:
     """HARDENING (audit §8.1): install the fish hook and a supervised daemon unit."""
     import shutil
@@ -117,7 +130,7 @@ def _doctor_cmd() -> int:
             daemon = "stale socket (remove it and restart the daemon)"
     model = default_model_path()
     hook = _config_dir() / "fish" / "conf.d" / "nlaze.fish"
-    disable_file = _config_dir() / "nlaze" / "disabled"
+    disable_file = default_disable_path()
     print("NLaze doctor")
     print(f"  nlaze on PATH : {'yes' if shutil.which('nlaze') else 'NO — pip install -e .'}")
     print(f"  daemon        : {daemon}  ({sock})")
@@ -165,6 +178,8 @@ def main() -> int:
     sub.add_parser("fish-init", help="print fish shell integration script")
     sub.add_parser("init", help="install the fish hook and a systemd user unit")
     sub.add_parser("doctor", help="report daemon / model / policy / hook status")
+    sub.add_parser("disable", help="set the kill switch (file flag)")
+    sub.add_parser("enable", help="clear the kill switch")
     sub.add_parser("purge", help="wipe per-user usage.sqlite learning store")
 
     al = sub.add_parser("allowlist", help="audit the allowlist")
@@ -237,6 +252,19 @@ def main() -> int:
         return _init_cmd()
     if ns.cmd == "doctor":
         return _doctor_cmd()
+
+    if ns.cmd == "disable":
+        p = default_disable_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("disabled\n", encoding="utf-8")
+        print(f"disabled -> {p}")
+        return 0
+    if ns.cmd == "enable":
+        p = default_disable_path()
+        if p.exists():
+            p.unlink()
+        print(f"enabled  -> {p}")
+        return 0
 
     if ns.cmd == "purge":
         up = default_usage_path()

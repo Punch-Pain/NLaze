@@ -145,3 +145,51 @@ def test_doctor_reports_status(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "NLaze doctor" in out
     assert str(tmp_path / "model") in out
+
+
+# --- 6. regressions found by the SECOND sandbox pass ------------------------
+
+@pytest.mark.parametrize("raw,gold", [
+    ("docker system prun -a --volumes -f", "docker system prune -a --volumes -f"),
+    ("git remote addd origin url", "git remote add origin url"),
+    ("pip instal requests", "pip install requests"),
+])
+def test_second_level_correction_is_offered(raw, gold):
+    """Verifier now flags argv[1]/argv[2] typos, so the generator MUST offer the gold."""
+    cmds = [c.cmd for c in retrieve_candidates(raw, use_zoxide=False)]
+    assert gold in cmds, cmds
+
+
+@pytest.mark.parametrize("cmd", [
+    "docker image rm old",
+    "docker image pull nginx",
+    "docker container stop web",
+    "docker container logs web",
+    "docker network rm net1",
+    "docker volume rm vol1",
+])
+def test_legit_container_subsubcommands_stay_valid(cmd):
+    assert valid_as_typed(cmd)[0] is True, cmd
+
+
+def test_mv_etc_backup_to_tmp_is_not_high():
+    assert classify("mv /etc/hosts.bak /tmp/hosts.bak") is not HIGH
+    assert classify("mv /etc /tmp/etc") is HIGH
+
+
+def test_echo_self_redirect_is_not_high():
+    assert classify("echo hi > hi") is not HIGH
+    assert classify("sort a.txt > a.txt") is HIGH
+
+
+@pytest.mark.parametrize("cmd", [
+    "git clean -fdx", "git clean -xdf", "git clean -f -d -x",
+])
+def test_git_clean_flag_orders_are_high(cmd):
+    assert classify(cmd) is HIGH, cmd
+
+
+def test_disable_path_single_resolver(monkeypatch, tmp_path):
+    from nlaze.cli import default_disable_path
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    assert default_disable_path() == tmp_path / "cfg" / "nlaze" / "disabled"

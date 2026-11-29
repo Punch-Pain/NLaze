@@ -39,6 +39,15 @@ start stats stop swarm system tag top unpause update version volume wait compose
 # checked only argv[1], so `docker system prun` and `git remote addd` were
 # "valid as typed" and never reached the corrector — including the dangerous
 # `docker system prune` family. These namespaces are small and stable.
+_CONTAINER_NS = frozenset(
+    "build pull push ls inspect rm rmi tag save load import history prune".split())
+_CONTAINER_CONT = frozenset(
+    "run start stop restart kill rm pause unpause ls inspect logs exec cp commit "
+    "diff port stats top attach wait prune rename update create".split())
+_CONTAINER_VOL = frozenset("create inspect ls prune rm".split())
+_CONTAINER_NET = frozenset("create connect disconnect inspect ls prune rm".split())
+_CONTAINER_SYS = frozenset("df events info prune dial-stdio".split())
+
 FAMILY_SUBSUBS: dict[str, dict[str, frozenset[str]]] = {
     "git": {
         "remote": frozenset("add remove rename set-url set-head get-url prune "
@@ -49,18 +58,18 @@ FAMILY_SUBSUBS: dict[str, dict[str, frozenset[str]]] = {
         "worktree": frozenset("add list remove move prune lock unlock repair".split()),
     },
     "docker": {
-        "system": frozenset("df events info prune dial-stdio".split()),
-        "container": frozenset("prune ls inspect".split()),
-        "image": frozenset("prune ls inspect".split()),
-        "volume": frozenset("prune ls inspect create rm".split()),
-        "network": frozenset("prune ls inspect create rm connect disconnect".split()),
+        "system": _CONTAINER_SYS,
+        "container": _CONTAINER_CONT,
+        "image": _CONTAINER_NS,
+        "volume": _CONTAINER_VOL,
+        "network": _CONTAINER_NET,
     },
     "podman": {
-        "system": frozenset("df events info prune dial-stdio".split()),
-        "container": frozenset("prune ls inspect".split()),
-        "image": frozenset("prune ls inspect".split()),
-        "volume": frozenset("prune ls inspect create rm".split()),
-        "network": frozenset("prune ls inspect create rm connect disconnect".split()),
+        "system": _CONTAINER_SYS,
+        "container": _CONTAINER_CONT,
+        "image": _CONTAINER_NS,
+        "volume": _CONTAINER_VOL,
+        "network": _CONTAINER_NET,
     },
 }
 
@@ -68,6 +77,12 @@ PIP_SUBCOMMANDS = frozenset("""
 install uninstall list show freeze check download wheel cache config debug hash
 inspect search completion help
 """.split())
+
+# Heads whose argv[1] is a subcommand namespace (pip instal -> pip install).
+FAMILY_SUBS: dict[str, frozenset[str]] = {
+    "pip": PIP_SUBCOMMANDS,
+    "pip3": PIP_SUBCOMMANDS,
+}
 
 # sudo flags that consume the following token as their argument.
 _SUDO_FLAGS_WITH_ARG = frozenset({"-u", "-g", "-h", "-p", "-C", "-U", "-r", "-R", "-t", "-T"})
