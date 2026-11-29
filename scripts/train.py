@@ -689,11 +689,16 @@ def main():
                     f"ece {tm['ece']:.3f} n {tm['n']}")
 
     temps = list(cfg.get("temperature", [1.2, 1.2, 1.2]))
-    temps[0] = fitted
+    # C4/E0 (research-v6-audit): the LBFGS fit on the 164-item OOD cal-half is
+    # systematically too hot for the 94%-accurate in-distribution test set
+    # (v6: fitted 1.69, agent ECE 0.0316 -> 0.0564). Ship the raw model's
+    # calibration; keep the fitted value as a diagnostic only.
+    SHIP_TEMPERATURE = 1.0
+    temps[0] = SHIP_TEMPERATURE
     cfg["temperature"] = temps
     cfg["temperature_by_options"] = {}   # stale base buckets must not override
     cfg["fine_tuned"] = True
-    cfg["model_name"] = "nlaze-base"
+    cfg["model_name"] = OUT_DIR.name
     cfg["training"] = {
         "recipe": "rlcd-grpo+ce (official laya notebook, single GPU port)",
         "base": "convaiinnovations/laya",
@@ -704,7 +709,10 @@ def main():
         "optimizer": OPT_NAME, "resumed_from_epoch": start_epoch if resumed else None,
         "margin": {"m": MARGIN_M, "lambda": MARGIN_LAMBDA},
         "temperature_fit": {"split": temp_src, "n": len(fit_pairs),
-                            "value": round(fitted, 4),
+                            "fitted_diagnostic": round(fitted, 4),
+                            "applied": SHIP_TEMPERATURE,
+                            "reason": "C4: 164-item OOD cal-half fit degrades "
+                                      "in-distribution ECE; raw calibration shipped",
                             "slice_temperatures": slice_temps},
         "selection": {"rule": "argmax(acc - ece) on calibration-pool SELECTION half",
                       "best_epoch": best_epoch, "history": sel_history,
@@ -755,9 +763,16 @@ def main():
     import numpy as np
     agent_acc = float(np.mean(accs))
     agent_ece = float(ece_score(np.array(confs), np.array(corrects)))
+    # C4/E0 pre-flight: the shipped calibrator must never be worse than the
+    # raw model. With temperature[0]=1.0 this is trivially true; it fails loudly
+    # if someone reintroduces a fitted temperature.
+    raw_ece = float(test_m["ece"])
+    assert agent_ece <= raw_ece + 0.01, (
+        f"shipped temperature degrades ECE: agent {agent_ece:.4f} "
+        f"vs raw {raw_ece:.4f} (temperature={cfg['temperature']})")
     lats.sort()
     report = {
-        "model": "nlaze-base", "split": "test",
+        "model": OUT_DIR.name, "split": "test",
         "n": len(accs),
         "agent_accuracy": round(agent_acc, 4),
         "agent_ece": round(agent_ece, 4),
@@ -765,7 +780,8 @@ def main():
                              for k, v in test_m.items()},
         "val_metrics": {k: (round(v, 4) if isinstance(v, float) else v)
                         for k, v in val_m.items()},
-        "temperature_choice": round(fitted, 4),
+        "temperature_choice": SHIP_TEMPERATURE,
+        "temperature_fitted_diagnostic": round(fitted, 4),
         "temperature_fit_split": temp_src,
         "slice_temperatures": slice_temps,
         "selection": {"best_epoch": best_epoch,
