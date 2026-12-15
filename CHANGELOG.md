@@ -57,10 +57,11 @@ targets, ep4 selected.
   dark knowledge); the real gain was the H6 smoothing repair, obtainable
   with no teacher. Verdict: distillation rejected; v6.1 is data-only.
 
-## v6.1 — data-only refined student (training/fine-tune in progress)
+## v6.1 — data-only refined student + WiSE interpolation (shipped)
 
-Base: `models/nlaze-dataonly` (ep3 best) + fine-tune on audited v2 data.
-Upload pending paired evaluation.
+Base: `models/nlaze-dataonly` (ep3 best), fine-tuned on audited v2 data,
+then WiSE-interpolated toward the fine-tune (0.25·ep3 + 0.75·ep5).
+Uploaded as `models/nlaze-v6.1` on HF.
 
 - **Changed:** no teacher. Source corpus with the flag-family smoothing band
   repaired (0.75–0.90 → 0.94–0.98, 11,889 rows) — v5 was 14pp underconfident
@@ -70,11 +71,16 @@ Upload pending paired evaluation.
 - **v2 fine-tune data:** hard retriever distractors (70% of rows), replay
   (30%), +688 flag / +165 safety rows at k=7, 378 suspect mined labels
   dropped (both-models confident disagreement).
-- **Scores (selection half, n=161):** ep1 0.642 → ep2 0.711 → ep3 **0.714**
-  (acc 0.820, ECE 0.105) → ep4 0.650 (overfit: train loss 0.011, ECE 0.145).
-  Test-set paired scores pending.
-- **Planned immediately after fine-tune:** checkpoint averaging (ep3+ep4+
-  fine-tuned, greedy soup) and retriever flag-token repair. See RESEARCH.md.
+- **Scores:** selection ep3 0.714 → fine-tune ep4 0.625 / ep5 0.658 (selection
+  half uses easy distractors and understates the fine-tune). Full test:
+  ep3 0.9376/ECE 0.0226, ep5 0.9414/0.0545, **WiSE-0.75 0.9421/0.0290**
+  (McNemar vs ep5 p=0.644). Hard-distractor sample (serving-style):
+  ep3 0.528 → ep5 0.977 → **WiSE-0.75 0.969**.
+- **Why WiSE:** the fine-tune's selection-half regression was instrument
+  mismatch, not capability loss — it traded easy-distractor shortcuts for
+  hard-distractor discrimination. Interpolation keeps both.
+- **Planned immediately after:** retriever flag-token repair (harness).
+  Checkpoint soup was superseded by WiSE (ep4 ingredient is overfit).
 - **Failed/stuck:** intent slice flat at 0.67 across ep1–ep3; intent|mined
   remains the bottleneck (43% of test errors in v6 analysis).
 

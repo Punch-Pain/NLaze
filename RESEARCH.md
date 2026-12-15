@@ -64,12 +64,13 @@ https://alignment.anthropic.com/2026/pretraining-misalignment/
 
 ## Model soups / SWA — Wortsman et al. 2203.05482; Izmailov et al. 1803.05407
 
-- **Prompted:** post-fine-tune checkpoint averaging for v6.1 (planned).
-- **Change:** average ep3+ep4+fine-tuned checkpoints (same lineage), greedy
-  soup selection on the selection half, confirm paired on test.
-- **Effect:** pending measurement. Papers: soup beats best single model in
-  a sweep (ViT-G 90.94% ImageNet); SWA finds flatter minima, better
-  generalization at ~no overhead. Directly addresses 161-item selection noise.
+- **Prompted:** post-fine-tune checkpoint averaging for v6.1.
+- **Change:** WiSE-FT interpolation ep3→ep5 (α=0.75 toward fine-tune) shipped
+  as v6.1; greedy soup superseded (ep4 ingredient is overfit).
+- **Effect (measured):** full test acc 0.9421 / ECE 0.029 (ep3: 0.9376/0.0226,
+  ep5: 0.9414/0.0545); hard-distractor sample 0.969 (ep3: 0.528, ep5: 0.977).
+  Papers: soup beats best single model in a sweep (ViT-G 90.94% ImageNet);
+  SWA finds flatter minima, better generalization at ~no overhead.
 
 ## Set Transformer — Lee et al., arXiv:1810.00825 (spec for v6.2)
 
