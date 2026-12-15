@@ -1,6 +1,6 @@
 """Regression tests for the 2026-11-29 sandbox audit fixes.
 
-Each test corresponds to a finding in docs/harness-test-2026-11-29.md.
+Each test corresponds to a finding in docs/archived_and_to_be_deleted/harness-test-2026-11-29.md.
 """
 import pytest
 

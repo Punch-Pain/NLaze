@@ -75,7 +75,7 @@ corpora above) and the verbatim `val`/`test` copies inside the derivative sets.
 
 Data-quality policy: following Anthropic's *Pretraining Data Can Play a Large
 Role in Misalignment* (2026-12-09) and the NLaze mapping in
-`docs/anthropic-data-quality-2026-12-15.md`, suspect rows are **replaced, not
+`docs/archived_and_to_be_deleted/anthropic-data-quality-2026-12-15.md`, suspect rows are **replaced, not
 deleted** (v2 hard distractors + verified flag rows); only structural defects
 are removal criteria. Advisory findings retained in the published sets:
 686 shell-idiom golds, 1,924 rows with a fragment distractor, 57 danger golds

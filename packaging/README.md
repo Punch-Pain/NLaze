@@ -1,4 +1,4 @@
-# Packaging (design §4, §8bis; research `docs/package-hooks-research-2026-11-29.md`)
+# Packaging (design §4, §8bis; research `docs/archived_and_to_be_deleted/package-hooks-research-2026-11-29.md`)
 
 Every manager runs **one** root command on upgrade: `nlaze-manifest update`.
 That command recomputes the BLAKE3 manifest, verifies the shipped upstream
