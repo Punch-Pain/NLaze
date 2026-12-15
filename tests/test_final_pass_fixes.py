@@ -102,3 +102,42 @@ def test_init_unit_pins_paths_and_prevents_restart_on_integrity(tmp_path, monkey
     assert "RestartPreventExitStatus=3" in unit
     assert "NLAZE_HARNESS_ROOT=/usr/lib/nlaze/nlaze" in unit
     assert "NLAZE_STATE_DIR=/var/lib/nlaze" in unit
+
+
+# --- daemon lifecycle (verification list item: doctor --fix / init --enable) -
+
+def test_doctor_fix_removes_stale_socket(tmp_path, monkeypatch, capsys):
+    import sys as _sys
+    run_dir = tmp_path / "run" / "nlaze"
+    run_dir.mkdir(parents=True)
+    sock = run_dir / "daemon.sock"
+    sock.write_text("")  # stale: file exists, nothing listening
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setattr(_sys, "argv", ["nlaze", "doctor", "--fix"])
+    assert cli.main() == 0
+    assert not sock.exists()
+    assert "removed stale socket" in capsys.readouterr().out
+
+
+def test_init_enable_invokes_systemctl(tmp_path, monkeypatch, capsys):
+    import sys as _sys
+    calls = []
+
+    class R:
+        returncode = 0
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return R()
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setattr(_sys, "argv", ["nlaze", "init", "--enable"])
+    assert cli.main() == 0
+    assert any(c[:3] == ["systemctl", "--user", "daemon-reload"] for c in calls)
+    assert any("enable" in c for c in calls)
+    assert "enabled and started" in capsys.readouterr().out

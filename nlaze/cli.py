@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 
@@ -81,7 +82,25 @@ def default_disable_path() -> Path:
     return _config_dir() / "nlaze" / "disabled"
 
 
-def _init_cmd() -> int:
+def _enable_unit() -> bool:
+    """systemctl --user daemon-reload + enable --now nlaze. Returns success."""
+    try:
+        r1 = subprocess.run(["systemctl", "--user", "daemon-reload"],
+                            capture_output=True, text=True, timeout=15)
+        r2 = subprocess.run(["systemctl", "--user", "enable", "--now", "nlaze.service"],
+                            capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"enable    : FAILED ({exc})")
+        return False
+    if r1.returncode == 0 and r2.returncode == 0:
+        print("enable    : nlaze.service enabled and started")
+        return True
+    print(f"enable    : FAILED (reload rc={r1.returncode}, "
+          f"enable rc={r2.returncode}: {(r2.stderr or r1.stderr).strip()[:200]})")
+    return False
+
+
+def _init_cmd(enable: bool = False) -> int:
     """HARDENING (audit §8.1): install the fish hook and a supervised daemon unit."""
     import shutil
 
@@ -118,8 +137,11 @@ def _init_cmd() -> int:
     )
     svc.write_text(unit, encoding="utf-8")
     print(f"user unit -> {svc}")
-    print("enable    : systemctl --user daemon-reload && "
-          "systemctl --user enable --now nlaze.service")
+    if enable:
+        _enable_unit()
+    else:
+        print("enable    : systemctl --user daemon-reload && "
+              "systemctl --user enable --now nlaze.service  (or: nlaze init --enable)")
     model = default_model_path()
     if model:
         print(f"model     : {model}")
@@ -129,19 +151,34 @@ def _init_cmd() -> int:
     return 0
 
 
-def _doctor_cmd() -> int:
-    """HARDENING (audit §8.8): report the four things that were silently missing."""
+def _doctor_cmd(fix: bool = False) -> int:
+    """HARDENING (audit §8.8): report the four things that were silently missing.
+
+    --fix: remove a stale socket file and enable the user unit if present.
+    """
     import shutil
 
     sock = default_socket_path()
-    if not sock.exists():
-        daemon = "down (no socket)"
-    else:
+    daemon = "down (no socket)"
+    if sock.exists():
         try:
             r = query_daemon_or_local({"op": "ping"}, sock_path=sock)
             daemon = "up" if r.get("ok") else "stale socket"
         except RuntimeError:
-            daemon = "stale socket (remove it and restart the daemon)"
+            daemon = "stale socket"
+        if fix and daemon != "up":
+            try:
+                sock.unlink()
+                print(f"  fix         : removed stale socket {sock}")
+                daemon = "down (no socket)"
+            except OSError as exc:
+                print(f"  fix         : could not remove stale socket ({exc})")
+    if fix:
+        unit = _config_dir() / "systemd" / "user" / "nlaze.service"
+        if unit.exists():
+            _enable_unit()
+        else:
+            print("  fix         : no user unit installed (run: nlaze init)")
     model = default_model_path()
     hook = _config_dir() / "fish" / "conf.d" / "nlaze.fish"
     disable_file = default_disable_path()
@@ -198,8 +235,12 @@ def main() -> int:
                     help="DEV ONLY: skip the root integrity gate (never used by the packaged unit)")
 
     sub.add_parser("fish-init", help="print fish shell integration script")
-    sub.add_parser("init", help="install the fish hook and a systemd user unit")
-    sub.add_parser("doctor", help="report daemon / model / policy / hook status")
+    ini = sub.add_parser("init", help="install the fish hook and a systemd user unit")
+    ini.add_argument("--enable", action="store_true",
+                     help="also run systemctl --user daemon-reload && enable --now nlaze")
+    doc = sub.add_parser("doctor", help="report daemon / model / policy / hook status")
+    doc.add_argument("--fix", action="store_true",
+                     help="remove a stale socket and enable the user unit if present")
     sub.add_parser("disable", help="set the kill switch (file flag)")
     sub.add_parser("enable", help="clear the kill switch")
     sub.add_parser("purge", help="wipe per-user usage.sqlite learning store")
@@ -295,9 +336,9 @@ def main() -> int:
         return 0
 
     if ns.cmd == "init":
-        return _init_cmd()
+        return _init_cmd(enable=getattr(ns, "enable", False))
     if ns.cmd == "doctor":
-        return _doctor_cmd()
+        return _doctor_cmd(fix=getattr(ns, "fix", False))
 
     if ns.cmd == "disable":
         p = default_disable_path()
